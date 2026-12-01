@@ -122,6 +122,28 @@ class TestNangoClient(unittest.TestCase):
             mock_get.call_args.kwargs["params"]["provider_config_key"], "jira-bilanc"
         )
 
+    def test_cloud_id_site_overrides_configured_site_name(self, mock_get, mock_request, _):
+        mock_get.return_value = nango_connection(connection_config={"cloudId": "cloud-2"})
+        mock_request.return_value = RESOURCES
+        config = {**NANGO_CONFIG, "site_name": "acme"}
+
+        self.client = http.Client(config, "config.json")
+
+        self.assertEqual(self.client.cloud_id, "cloud-2")
+        self.assertEqual(config["site_name"], "other")
+
+    def test_failed_scheduled_refresh_is_retried(self, mock_get, mock_request, _):
+        mock_get.return_value = nango_connection(connection_config={"cloudId": "cloud-1"})
+        mock_request.return_value = RESOURCES
+        self.client = http.Client(dict(NANGO_CONFIG), "config.json")
+        self.client.login_timer.cancel()
+        mock_get.return_value = FakeResponse({"error": "rate limited"}, 429)
+
+        with self.assertRaises(nango.NangoError):
+            self.client.refresh_credentials()
+
+        self.assertEqual(self.client.login_timer.interval, http.REFRESH_RETRY_PERIOD)
+
 
 class TestNangoErrors(unittest.TestCase):
     @mock.patch("tap_jira.nango.requests.get")
@@ -146,6 +168,15 @@ class TestNangoErrors(unittest.TestCase):
 
         self.assertEqual(connection["credentials"]["access_token"], "token-1")
         self.assertEqual(mock_get.call_count, 2)
+
+
+    @mock.patch("tap_jira.nango.requests.get")
+    def test_connection_id_is_url_encoded(self, mock_get):
+        mock_get.return_value = nango_connection()
+
+        nango.fetch_nango_connection({**NANGO_CONFIG, "nango_connection_id": "a/b"})
+
+        self.assertTrue(mock_get.call_args.args[0].endswith("/connection/a%2Fb"))
 
 
 if __name__ == "__main__":

@@ -309,7 +309,7 @@ class Client():
         else:
             resource = None
         cloud_id = resource["id"] if resource else None
-        if resource and not self.site_name:
+        if resource:
             self.site_name = resource["name"]
             self.config["site_name"] = resource["name"]
         if not cloud_id:
@@ -329,7 +329,14 @@ class Client():
 
     def refresh_credentials(self):
         if self.uses_nango:
-            self.refresh_nango_credentials()
+            scheduled = self.login_timer is not None
+            try:
+                self.refresh_nango_credentials()
+            except Exception:
+                if scheduled:
+                    LOGGER.warning("Scheduled Nango token refresh failed, retrying in %s seconds", REFRESH_RETRY_PERIOD)
+                    self._schedule_refresh(REFRESH_RETRY_PERIOD)
+                raise
             return
         LOGGER.info(f"Refresh Credentials.")
         body = {"grant_type": "refresh_token",

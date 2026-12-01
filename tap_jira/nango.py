@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 import backoff
 import requests
@@ -51,7 +52,7 @@ def fetch_nango_connection(config, force_refresh=False):
     if force_refresh:
         params["force_refresh"] = "true"
     response = requests.get(
-        f"{NANGO_API_URL}/connection/{config['nango_connection_id']}",
+        f"{NANGO_API_URL}/connection/{quote(config['nango_connection_id'], safe='')}",
         headers={"Authorization": f"Bearer {config['nango_secret_key']}"},
         params=params,
         timeout=NANGO_REQUEST_TIMEOUT,
