@@ -10,6 +10,13 @@ from singer import metrics
 import singer
 import backoff
 import json
+from tap_jira.nango import (
+    NANGO_EXPIRY_MARGIN,
+    fetch_nango_connection,
+    parse_expires_at,
+    seconds_until_refresh,
+    uses_nango,
+)
 
 # Jira OAuth tokens last for 3600 seconds. We set it to 3500 to try to
 # come in under the limit.
@@ -166,13 +173,27 @@ def is_retryable_not_found(path):
 
 class Client():
     def __init__(self, config, config_path):
-        self.is_cloud = 'client_id' in config.keys()
+        self.config = config
+        self.uses_nango = uses_nango(config)
+        self.is_cloud = self.uses_nango or 'client_id' in config.keys()
         self.session = requests.Session()
         self.next_request_at = datetime.now()
         self.user_agent = config.get("user_agent")
         self.login_timer = None
 
-        if self.is_cloud:
+        if self.uses_nango:
+            LOGGER.info("Using Nango OAuth credentials")
+            self.auth = None
+            self.base_url = 'https://api.atlassian.com/ex/jira/{}{}'
+            self.site_name = config.get('site_name')
+            self.access_token = None
+            self.nango_connection_config = {}
+            self.refresh_credentials()
+            self.cloud_id = self._get_cloud_id(
+                config.get('cloud_id') or self.nango_connection_config.get('cloudId')
+            )
+            self.test_credentials_are_authorized()
+        elif self.is_cloud:
             LOGGER.info("Using OAuth based API authentication")
             self.auth = None
             self.base_url = 'https://api.atlassian.com/ex/jira/{}{}'
@@ -270,7 +291,7 @@ class Client():
                           jitter=None,
                           max_tries=6,
                           giveup=lambda e: not should_retry_oauth_httperror(e))
-    def _get_cloud_id(self):
+    def _get_cloud_id(self, cloud_id=None):
         url = "https://api.atlassian.com/oauth/token/accessible-resources"
         headers = {
             'Authorization': f'Bearer {self.access_token}',
@@ -278,7 +299,19 @@ class Client():
             }
         response = requests.request("GET", url, headers=headers)
         response.raise_for_status()
-        cloud_id = next((d["id"] for d in response.json() if d["name"]==self.site_name), None)
+        resources = response.json()
+        if cloud_id:
+            resource = next((d for d in resources if d["id"] == cloud_id), None)
+        elif self.site_name:
+            resource = next((d for d in resources if d["name"] == self.site_name), None)
+        elif len(resources) == 1:
+            resource = resources[0]
+        else:
+            resource = None
+        cloud_id = resource["id"] if resource else None
+        if resource and not self.site_name:
+            self.site_name = resource["name"]
+            self.config["site_name"] = resource["name"]
         if not cloud_id:
             raise JiraForbiddenError(f"Invalid or not authorized site_name ({self.site_name}): {response.text}")
         return cloud_id
@@ -295,6 +328,9 @@ class Client():
         return resp
 
     def refresh_credentials(self):
+        if self.uses_nango:
+            self.refresh_nango_credentials()
+            return
         LOGGER.info(f"Refresh Credentials.")
         body = {"grant_type": "refresh_token",
                 "client_id": self.oauth_client_id,
@@ -326,6 +362,25 @@ class Client():
     def _schedule_refresh(self, delay):
         LOGGER.info("Starting new login timer")
         self.login_timer = threading.Timer(delay, self.refresh_credentials)
+        self.login_timer.start()
+
+    def refresh_nango_credentials(self):
+        connection = fetch_nango_connection(self.config)
+        credentials = connection.get("credentials") or {}
+        expiry = parse_expires_at(credentials.get("expires_at"))
+        if expiry and expiry - NANGO_EXPIRY_MARGIN <= datetime.now(expiry.tzinfo):
+            connection = fetch_nango_connection(self.config, force_refresh=True)
+            credentials = connection.get("credentials") or {}
+        self.access_token = credentials.get("access_token")
+        if not self.access_token:
+            raise JiraUnauthorizedError("Nango connection has no access token")
+        self.nango_connection_config = connection.get("connection_config") or {}
+        refresh_in = seconds_until_refresh(
+            credentials.get("expires_at"), REFRESH_TOKEN_EXPIRATION_PERIOD
+        )
+        LOGGER.info(f"Fetched Nango access token; refreshing again in {int(refresh_in)}s")
+        self.login_timer = threading.Timer(refresh_in, self.refresh_credentials)
+        self.login_timer.daemon = True
         self.login_timer.start()
 
     def test_credentials_are_authorized(self):
