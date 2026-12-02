@@ -100,6 +100,18 @@ class TestNangoClient(unittest.TestCase):
         self.assertEqual(self.client.access_token, "fresh")
         self.assertEqual(mock_get.call_args.kwargs["params"]["force_refresh"], "true")
 
+    def test_expired_token_after_force_refresh_raises(self, mock_get, mock_request, _):
+        mock_get.side_effect = [
+            nango_connection("stale", minutes=-20),
+            nango_connection("stale", minutes=-20),
+        ]
+
+        with self.assertRaises(http.JiraUnauthorizedError) as raised:
+            self.client = http.Client(dict(NANGO_CONFIG), "config.json")
+
+        self.assertIn("expired access token after force_refresh", str(raised.exception))
+        mock_request.assert_not_called()
+
     def test_refresh_is_scheduled_before_expiry(self, mock_get, mock_request, _):
         mock_get.return_value = nango_connection(
             minutes=60, connection_config={"cloudId": "cloud-1"}
