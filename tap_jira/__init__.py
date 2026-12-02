@@ -25,8 +25,15 @@ REQUIRED_CONFIG_KEYS_HOSTED = ["start_date",
                                "user_agent"]
 
 
+REQUIRED_CONFIG_KEYS_NANGO = ["start_date",
+                              "nango_secret_key",
+                              "nango_connection_id"]
+
+
 def get_args():
     unchecked_args = utils.parse_args([])
+    if unchecked_args.config.get('nango_connection_id'):
+        return utils.parse_args(REQUIRED_CONFIG_KEYS_NANGO)
     if 'username' in unchecked_args.config.keys():
         return utils.parse_args(REQUIRED_CONFIG_KEYS_HOSTED)
 
