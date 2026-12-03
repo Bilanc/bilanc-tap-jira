@@ -378,6 +378,13 @@ class Client():
         if expiry and expiry - NANGO_EXPIRY_MARGIN <= datetime.now(expiry.tzinfo):
             connection = fetch_nango_connection(self.config, force_refresh=True)
             credentials = connection.get("credentials") or {}
+            expiry = parse_expires_at(credentials.get("expires_at"))
+            if expiry and expiry <= datetime.now(expiry.tzinfo):
+                raise JiraUnauthorizedError(
+                    "Nango returned an expired access token after force_refresh "
+                    f"(expires_at={credentials.get('expires_at')}); the connection may have "
+                    "no refresh token (offline_access scope) and need reconnecting"
+                )
         self.access_token = credentials.get("access_token")
         if not self.access_token:
             raise JiraUnauthorizedError("Nango connection has no access token")
