@@ -27,6 +27,7 @@ REFRESH_RETRY_PERIOD = 60
 # > our past experience has shown that issuing queries no more than once every
 # > 10ms can help avoid performance issues
 TIME_BETWEEN_REQUESTS = timedelta(microseconds=10e3)
+REQUEST_TIMEOUT = 300
 
 LOGGER = singer.get_logger()
 
@@ -179,6 +180,7 @@ class Client():
         self.session = requests.Session()
         self.next_request_at = datetime.now()
         self.user_agent = config.get("user_agent")
+        self.request_timeout = float(config.get("request_timeout") or REQUEST_TIMEOUT)
         self.login_timer = None
 
         if self.uses_nango:
@@ -239,7 +241,7 @@ class Client():
         return headers
 
     @backoff.on_exception(backoff.expo,
-                          (requests.exceptions.ConnectionError, HTTPError,
+                          (requests.exceptions.ConnectionError, requests.exceptions.Timeout, HTTPError,
                            ChunkedEncodingError, ProtocolError, IncompleteRead),
                           jitter=None,
                           max_tries=6,
@@ -258,7 +260,7 @@ class Client():
                                        auth=self.auth,
                                        headers=self._headers(headers),
                                        **kwargs)
-        return self.session.send(request.prepare())
+        return self.session.send(request.prepare(), timeout=self.request_timeout)
 
     @backoff.on_exception(backoff.constant,
                           JiraTransientNotFoundError,

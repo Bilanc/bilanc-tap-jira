@@ -289,8 +289,8 @@ class Issues(Stream):
                   "expand": "changelog,transitions",
                   "validateQuery": "strict",
                   "jql": jql}
-        page_num = Context.bookmark(page_num_offset) or 0
-        pager = IssuesPaginator(Context.client, items_key="issues", page_num=page_num)
+        Context.set_bookmark(page_num_offset, None)
+        pager = IssuesPaginator(Context.client, items_key="issues")
         for page in pager.pages(self.tap_stream_id,
                                 "GET", "/rest/api/2/search/jql",
                                 params=params):
@@ -316,11 +316,8 @@ class Issues(Stream):
 
             self.write_page(page)
 
-            Context.set_bookmark(page_num_offset, pager.next_page_num)
+            Context.set_bookmark(updated_bookmark, last_updated)
             singer.write_state(Context.state)
-        Context.set_bookmark(page_num_offset, None)
-        Context.set_bookmark(updated_bookmark, last_updated)
-        singer.write_state(Context.state)
 
 
 class Changelogs(Stream):
