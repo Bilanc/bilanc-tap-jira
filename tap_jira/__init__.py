@@ -96,7 +96,8 @@ def sync():
     # data for the second stream, but the second stream hasn't output its
     # schema yet
     for stream in streams_.ALL_STREAMS:
-        output_schema(stream)
+        if Context.is_selected(stream.tap_stream_id):
+            output_schema(stream)
 
     for stream in streams_.ALL_STREAMS:
         if not Context.is_selected(stream.tap_stream_id):
